@@ -175,6 +175,52 @@ pub fn derive_sysml_verification_case(input: TokenStream) -> TokenStream {
     }
 }
 
+/// `#[derive(SysmlEnum)]` — emits a SysML v2 `enum def <Name> { enum <Variant>; ... }`
+/// from a Rust enum whose variants are all fieldless, in declaration order.
+/// Variant names are the Rust identifiers; serde renames are not applied.
+/// A variant carrying data (tuple or struct fields) is a compile error: there is
+/// no single right SysML v2 shape for it (a specialized `part def` or `attribute def`
+/// per variant is a modelling decision the caller makes).
+#[proc_macro_derive(SysmlEnum)]
+pub fn derive_sysml_enum(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match expand_enum(&input) {
+        Ok(expanded) => expanded.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
+fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
+    let name = &input.ident;
+    let Data::Enum(data) = &input.data else {
+        return Err(syn::Error::new_spanned(
+            input,
+            "SysmlEnum only supports enums",
+        ));
+    };
+    let mut lines = String::new();
+    for variant in &data.variants {
+        if !matches!(variant.fields, Fields::Unit) {
+            return Err(syn::Error::new_spanned(
+                variant,
+                "SysmlEnum only supports fieldless variants; model a data-carrying variant as its own part def",
+            ));
+        }
+        lines.push_str(&format!("    enum {};\n", variant.ident));
+    }
+    let enum_def = format!("enum def {name} {{\n{lines}}}\n");
+    let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
+    Ok(quote! {
+        impl #impl_generics #name #type_generics #where_clause {
+            /// SysML-v2 enumeration definition text for this type, generated at
+            /// compile time by `#[derive(SysmlEnum)]` walking its variants.
+            pub const fn sysml_enum_def() -> &'static str {
+                #enum_def
+            }
+        }
+    })
+}
+
 fn expand_block(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input.ident;
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
@@ -774,6 +820,14 @@ fn type_to_string(ty: &Type) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enum_with_data_variant_is_rejected() {
+        let input: DeriveInput =
+            syn::parse_str("enum Why { Wanted { adult: String }, None }").unwrap();
+        let error = expand_enum(&input).unwrap_err().to_string();
+        assert!(error.contains("only supports fieldless variants"), "{error}");
+    }
 
     #[test]
     fn mapped_source_cases_emit_valid_value_shapes_or_explicit_errors() {
