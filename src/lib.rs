@@ -64,6 +64,18 @@ use proc_macro::TokenStream;
 use quote::quote;
 use syn::{parse_macro_input, Data, DeriveInput, Fields, GenericArgument, PathArguments, Type};
 
+mod instance;
+
+/// Emits a concrete part usage from a named or unit struct's Rust value.
+#[proc_macro_derive(SysmlInstance, attributes(sysml))]
+pub fn derive_sysml_instance(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match instance::expand(&input) {
+        Ok(expanded) => expanded.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
 #[proc_macro_derive(SysmlBlock, attributes(sysml))]
 pub fn derive_sysml_block(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -195,16 +207,27 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     };
     let name = &input.ident;
     let mut lines = String::new();
-    if data
+    let fieldless = data
         .variants
         .iter()
-        .all(|variant| matches!(variant.fields, Fields::Unit))
-    {
+        .all(|variant| matches!(variant.fields, Fields::Unit));
+    let value_method = if fieldless {
         lines.push_str(&format!("enum def {name} {{\n"));
         for variant in &data.variants {
             lines.push_str(&format!("    enum {};\n", variant.ident));
         }
         lines.push_str("}\n");
+        let branches = data.variants.iter().map(|variant| {
+            let variant = &variant.ident;
+            let qualified = format!("{name}::{variant}");
+            quote!(Self::#variant => #qualified)
+        });
+        quote! {
+            /// Qualified SysML value name for this fieldless variant.
+            pub const fn sysml_enum_value(&self) -> &'static str {
+                match *self { #(#branches,)* }
+            }
+        }
     } else {
         lines.push_str(&format!("abstract part def {name};\n"));
         for variant in &data.variants {
@@ -218,7 +241,8 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             }
             lines.push_str("}\n");
         }
-    }
+        quote! {}
+    };
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
     Ok(quote! {
         impl #impl_generics #name #type_generics #where_clause {
@@ -226,6 +250,7 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             pub const fn sysml_enum_def() -> &'static str {
                 #lines
             }
+            #value_method
         }
     })
 }

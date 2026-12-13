@@ -81,6 +81,38 @@ names. Tuple fields are named `value_0`, `value_1`, and so on. Payload fields us
 the same type, multiplicity and relationship rules as block fields. Serde
 renames affect the wire format and leave the generated SysML names unchanged.
 
+## Concrete policies
+
+Add `#[derive(SysmlBlock, SysmlInstance)]` to a named or unit struct and call
+`value.sysml_instance("name")` to emit one part usage. Its members redefine
+declared fields with concrete scalar or fieldless-enum values. Composed fields
+recursively emit their values and require `SysmlInstance` on their types.
+Collections emit an exact count and preserve the Rust iteration order in the
+text. An absent optional member has multiplicity zero. A reference ID is used
+as the SysML usage name it binds to. The caller supplies that usage in scope.
+Payload-enum definitions are supported by `SysmlEnum`. Instance values of
+payload enums and custom attribute datatypes require a separate mapping.
+
+The [consent-policy example](examples/consent_policy.rs) deserializes JSON into
+Rust structs and a consent-level enum before emission. It rejects unknown fields
+and consent levels. It emits the definitions and values together in a single file.
+
+```sh
+cargo run -p sysml-derive --example consent_policy -- --check
+```
+
+The command regenerates the model in memory, parses it and fails if the checked-in
+file differs byte for byte. Use `--write` to update the file. The same comparison
+runs with `cargo test -p sysml-derive --example consent_policy` and in GitHub
+Actions.
+
+The CI grammar gate runs the MIT-licensed
+[`sysml-v2-parser`](https://github.com/elan8/sysml-v2-parser) pinned to
+`0.54.0`. It parses the complete generated definition and policy files with the
+host Cargo toolchain. The parser checks syntax. Rust deserialization checks
+the policy shape. Semantic checks such as reference resolution and constraint
+evaluation belong to a SysML model repository or validator.
+
 Run `cargo test`, `cargo clippy --all-targets -- -D warnings`, and
 `cargo fmt --check`. Multi-record mapping/resolution cases are committed JSON
 fixtures; integration tests compile generic derives and parse their actual text.

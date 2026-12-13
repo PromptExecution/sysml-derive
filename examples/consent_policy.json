@@ -1,0 +1,8 @@
+{
+  "revision": 3,
+  "regions": [
+    {"region": "AU", "level": "guardian_required", "notice": "Ask a parent."},
+    {"region": "EU", "level": "guardian_required", "notice": null},
+    {"region": "US-CA", "level": "opt_in", "notice": "Enable \"optional\" sharing."}
+  ]
+}

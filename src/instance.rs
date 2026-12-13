@@ -1,0 +1,188 @@
+use crate::{field_usage, FieldUsage};
+use proc_macro2::TokenStream;
+use quote::quote;
+use syn::{Data, DeriveInput, Fields};
+
+pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
+    let name = &input.ident;
+    let Data::Struct(data) = &input.data else {
+        return Err(syn::Error::new_spanned(
+            input,
+            "SysmlInstance requires a struct",
+        ));
+    };
+    let members = match &data.fields {
+        Fields::Named(fields) => fields
+            .named
+            .iter()
+            .map(render_field)
+            .collect::<syn::Result<Vec<_>>>()?,
+        Fields::Unit => Vec::new(),
+        Fields::Unnamed(_) => {
+            return Err(syn::Error::new_spanned(
+                input,
+                "SysmlInstance requires named fields",
+            ));
+        }
+    };
+
+    let symbol = name.to_string();
+    let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
+    let body = if members.is_empty() {
+        quote!(let _ = (output, depth);)
+    } else {
+        quote! {
+            use ::std::fmt::Write as _;
+            let indent = "    ".repeat(depth);
+            #(#members)*
+        }
+    };
+    Ok(quote! {
+        impl #impl_generics #name #type_generics #where_clause {
+            /// Renders a named SysML v2 part usage from this value.
+            pub fn sysml_instance(&self, name: &str) -> ::std::result::Result<String, String> {
+                if name.is_empty() || name.chars().any(char::is_control) {
+                    return Err("a SysML usage name must be nonempty and contain no control characters".into());
+                }
+                let name = name.replace('\\', "\\\\").replace('\'', "\\'");
+                let mut output = format!("part '{}' : {} [1] {{\n", name, #symbol);
+                self.__sysml_write_members(&mut output, 1)?;
+                output.push_str("}\n");
+                Ok(output)
+            }
+
+            #[doc(hidden)]
+            pub fn __sysml_write_members(
+                &self, output: &mut String, depth: usize,
+            ) -> ::std::result::Result<(), String> {
+                #body
+                Ok(())
+            }
+        }
+    })
+}
+
+fn render_field(field: &syn::Field) -> syn::Result<TokenStream> {
+    let ident = field.ident.as_ref().expect("named fields have identifiers");
+    let name = ident.to_string();
+    let usage = field_usage(field, true)?;
+    let kind = usage.kind;
+    let absent = quote! {
+        writeln!(output, "{}{} :>> {} [0];", indent, #kind, #name)
+            .expect("writing to a String is infallible");
+    };
+
+    if kind == "part" && usage.multiplicity == "[*]" {
+        return Ok(quote! {
+            writeln!(output, "{}part :>> {} [{}];", indent, #name, self.#ident.len())
+                .expect("writing to a String is infallible");
+            for (index, value) in self.#ident.iter().enumerate() {
+                writeln!(output, "{}part '{}[{}]' [1] :> {} {{", indent, #name, index, #name)
+                    .expect("writing to a String is infallible");
+                value.__sysml_write_members(output, depth + 1)?;
+                writeln!(output, "{}}}", indent).expect("writing to a String is infallible");
+            }
+        });
+    }
+
+    let literal = (kind != "part").then(|| render_literal(&usage, &name));
+    if usage.multiplicity == "[*]" {
+        return Ok(quote! {
+            if self.#ident.is_empty() {
+                #absent
+            } else {
+                let mut values = Vec::with_capacity(self.#ident.len());
+                for value in &self.#ident {
+                    values.push(#literal);
+                }
+                writeln!(output, "{}{} :>> {} [{}] = ({});",
+                    indent, #kind, #name, values.len(), values.join(", "))
+                    .expect("writing to a String is infallible");
+            }
+        });
+    }
+
+    let present = if kind == "part" {
+        quote! {
+            writeln!(output, "{}part :>> {} [1] {{", indent, #name)
+                .expect("writing to a String is infallible");
+            value.__sysml_write_members(output, depth + 1)?;
+            writeln!(output, "{}}}", indent).expect("writing to a String is infallible");
+        }
+    } else {
+        quote! {
+            let literal = #literal;
+            writeln!(output, "{}{} :>> {} [1] = {};", indent, #kind, #name, literal)
+                .expect("writing to a String is infallible");
+        }
+    };
+    Ok(if usage.multiplicity == "[0..1]" {
+        quote! {
+            if let Some(value) = &self.#ident {
+                #present
+            } else {
+                #absent
+            }
+        }
+    } else {
+        quote! {
+            {
+                let value = &self.#ident;
+                #present
+            }
+        }
+    })
+}
+
+fn render_literal(usage: &FieldUsage, name: &str) -> TokenStream {
+    if usage.kind == "ref part" {
+        return quote! {{
+            let value: &str = value.as_ref();
+            if value.is_empty() || value.chars().any(char::is_control) {
+                return Err(format!("{}: reference ID must be nonempty and contain no control characters", #name));
+            }
+            format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
+        }};
+    }
+    match usage.symbol.as_str() {
+        "ScalarValues::String" => quote! {{
+            let value: &str = value.as_ref();
+            let mut literal = String::from("\"");
+            for character in value.chars() {
+                match character {
+                    '"' => literal.push_str("\\\""),
+                    '\\' => literal.push_str("\\\\"),
+                    '\n' => literal.push_str("\\n"),
+                    '\r' => literal.push_str("\\r"),
+                    '\t' => literal.push_str("\\t"),
+                    control if control.is_control() => {
+                        return Err(format!("{}: unsupported control character in string", #name));
+                    }
+                    character => literal.push(character),
+                }
+            }
+            literal.push('"');
+            literal
+        }},
+        "ScalarValues::Boolean" => numeric_literal(name, quote!(bool)),
+        "ScalarValues::Integer" => numeric_literal(name, quote!(i128)),
+        "ScalarValues::Natural" => numeric_literal(name, quote!(u128)),
+        "ScalarValues::Rational" => quote! {{
+            let text = value.to_string();
+            let number = text.parse::<f64>().map_err(|error| format!("{}: {}", #name, error))?;
+            if !number.is_finite() {
+                return Err(format!("{}: expected a finite real value", #name));
+            }
+            number.to_string()
+        }},
+        _ => quote!(value.sysml_enum_value().to_owned()),
+    }
+}
+
+fn numeric_literal(name: &str, ty: TokenStream) -> TokenStream {
+    quote! {{
+        value.to_string().parse::<#ty>()
+            .map_err(|error| format!("{}: {}", #name, error))?
+            .to_string()
+    }}
+}
