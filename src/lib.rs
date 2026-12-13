@@ -175,6 +175,61 @@ pub fn derive_sysml_verification_case(input: TokenStream) -> TokenStream {
     }
 }
 
+/// Emits an `enum def` for a fieldless enum, or an abstract part and one
+/// specialized part per variant for an enum carrying data.
+#[proc_macro_derive(SysmlEnum, attributes(sysml))]
+pub fn derive_sysml_enum(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match expand_enum(&input) {
+        Ok(expanded) => expanded.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
+fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
+    let Data::Enum(data) = &input.data else {
+        return Err(syn::Error::new_spanned(
+            input,
+            "SysmlEnum only supports enums",
+        ));
+    };
+    let name = &input.ident;
+    let mut lines = String::new();
+    if data
+        .variants
+        .iter()
+        .all(|variant| matches!(variant.fields, Fields::Unit))
+    {
+        lines.push_str(&format!("enum def {name} {{\n"));
+        for variant in &data.variants {
+            lines.push_str(&format!("    enum {};\n", variant.ident));
+        }
+        lines.push_str("}\n");
+    } else {
+        lines.push_str(&format!("abstract part def {name};\n"));
+        for variant in &data.variants {
+            lines.push_str(&format!("part def {name}_{} :> {name} {{\n", variant.ident));
+            for (index, field) in variant.fields.iter().enumerate() {
+                let field_name = field
+                    .ident
+                    .as_ref()
+                    .map_or_else(|| format!("value_{index}"), |ident| ident.to_string());
+                lines.push_str(&field_usage(field, true)?.declaration(&field_name));
+            }
+            lines.push_str("}\n");
+        }
+    }
+    let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
+    Ok(quote! {
+        impl #impl_generics #name #type_generics #where_clause {
+            /// SysML v2 definition text for this enum in Rust declaration order.
+            pub const fn sysml_enum_def() -> &'static str {
+                #lines
+            }
+        }
+    })
+}
+
 fn expand_block(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input.ident;
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
@@ -198,21 +253,20 @@ fn expand_block(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         }
     };
 
-    let mut attribute_lines = String::new();
+    let mut field_lines = String::new();
     let mut references = std::collections::BTreeSet::new();
+    let specialization = block_specialization(&input.attrs)?;
+    references.extend(specialization.iter().cloned());
     for field in named_fields {
         // Safe: Fields::Named guarantees every field has an ident.
         let field_name = field.ident.as_ref().unwrap().to_string();
-        let mapped_type = field_mapping(field)?;
-        let (sysml_type, multiplicity) =
-            sysml_type_and_multiplicity(&field.ty, mapped_type.as_deref())?;
-        references.insert(sysml_type.clone());
-        attribute_lines.push_str(&format!(
-            "    attribute {field_name} : {sysml_type}{multiplicity};\n"
-        ));
+        let usage = field_usage(field, true)?;
+        field_lines.push_str(&usage.declaration(&field_name));
+        references.insert(usage.symbol);
     }
 
-    let block_def = format!("part def {name} {{\n{attribute_lines}}}\n");
+    let specialization = specialization.map_or_else(String::new, |base| format!(" :> {base}"));
+    let block_def = format!("part def {name}{specialization} {{\n{field_lines}}}\n");
     let references: Vec<_> = references.into_iter().collect();
 
     let expanded = quote! {
@@ -273,13 +327,9 @@ fn expand_requirement(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStre
     let mut references = std::collections::BTreeSet::new();
     for field in named_fields {
         let field_name = field.ident.as_ref().unwrap().to_string();
-        let mapped_type = field_mapping(field)?;
-        let (sysml_type, multiplicity) =
-            sysml_type_and_multiplicity(&field.ty, mapped_type.as_deref())?;
-        references.insert(sysml_type.clone());
-        attribute_lines.push_str(&format!(
-            "    attribute {field_name} : {sysml_type}{multiplicity};\n"
-        ));
+        let usage = field_usage(field, false)?;
+        attribute_lines.push_str(&usage.declaration(&field_name));
+        references.insert(usage.symbol);
     }
 
     // The doc body is rendered as a C-style block comment so it preserves
@@ -291,9 +341,8 @@ fn expand_requirement(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStre
         format!("    doc /* {doc_text} */\n")
     };
 
-    let requirement_def = format!(
-        "requirement def {id_text} {{\n{doc_clause}{attribute_lines}}}\n"
-    );
+    let requirement_def =
+        format!("requirement def {id_text} {{\n{doc_clause}{attribute_lines}}}\n");
     let references: Vec<_> = references.into_iter().collect();
 
     let expanded = quote! {
@@ -574,9 +623,8 @@ fn expand_verification_case(input: &DeriveInput) -> syn::Result<proc_macro2::Tok
     let name = &input.ident;
     let (id_text, requirement) = read_verification_case_meta(&input.attrs, name.to_string())?;
 
-    let verification_def = format!(
-        "verification def {id_text} {{\n    verify requirement {requirement};\n}}\n"
-    );
+    let verification_def =
+        format!("verification def {id_text} {{\n    verify requirement {requirement};\n}}\n");
 
     let expanded = quote! {
         impl #impl_generics #name #type_generics #where_clause {
@@ -639,33 +687,115 @@ fn read_verification_case_meta(
     Ok((id.unwrap_or(default_id), requirement))
 }
 
-fn field_mapping(field: &syn::Field) -> syn::Result<Option<String>> {
+fn qualified_symbol(literal: syn::LitStr) -> syn::Result<String> {
+    let symbol = literal.value();
+    if symbol.contains("r#")
+        || symbol
+            .split("::")
+            .any(|part| syn::parse_str::<syn::Ident>(part).is_err())
+    {
+        return Err(syn::Error::new_spanned(
+            literal,
+            "expected a qualified SysML type name",
+        ));
+    }
+    Ok(symbol)
+}
+
+fn block_specialization(attrs: &[syn::Attribute]) -> syn::Result<Option<String>> {
+    let mut specialization = None;
+    for attribute in attrs.iter().filter(|attr| attr.path().is_ident("sysml")) {
+        let entries = attribute.parse_args_with(
+            syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+        )?;
+        for entry in entries
+            .into_iter()
+            .filter(|entry| entry.path().is_ident("specializes"))
+        {
+            if specialization.is_none() {
+                if let syn::Meta::NameValue(entry) = &entry {
+                    if let syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(literal),
+                        ..
+                    }) = &entry.value
+                    {
+                        specialization = Some(qualified_symbol(literal.clone())?);
+                        continue;
+                    }
+                }
+            }
+            return Err(syn::Error::new_spanned(
+                entry,
+                "expected one sysml(specializes = \"Package::Type\")",
+            ));
+        }
+    }
+    Ok(specialization)
+}
+
+struct FieldUsage {
+    kind: &'static str,
+    symbol: String,
+    multiplicity: String,
+}
+
+impl FieldUsage {
+    fn declaration(&self, name: &str) -> String {
+        let Self {
+            kind,
+            symbol,
+            multiplicity,
+        } = self;
+        format!("    {kind} {name} : {symbol}{multiplicity};\n")
+    }
+}
+
+fn field_usage(field: &syn::Field, supports_parts: bool) -> syn::Result<FieldUsage> {
     let mut mapping = None;
+    let mut relationship = None;
     for attribute in field.attrs.iter().filter(|a| a.path().is_ident("sysml")) {
         attribute.parse_nested_meta(|meta| {
-            if !meta.path.is_ident("type") {
-                return Err(meta.error("expected sysml(type = \"Package::Type\")"));
+            if meta.path.is_ident("type") {
+                if mapping.is_some() {
+                    return Err(meta.error("duplicate SysML type mapping"));
+                }
+                mapping = Some(qualified_symbol(meta.value()?.parse()?)?);
+            } else if supports_parts && relationship.is_none() && meta.path.is_ident("part") {
+                relationship = Some(("part", None));
+            } else if supports_parts && relationship.is_none() && meta.path.is_ident("reference") {
+                relationship = Some(("ref part", Some(qualified_symbol(meta.value()?.parse()?)?)));
+            } else {
+                return Err(meta.error(if supports_parts {
+                    "expected sysml(type = \"Package::Type\"), sysml(part), or sysml(reference = \"Package::Type\")"
+                } else {
+                    "expected sysml(type = \"Package::Type\")"
+                }));
             }
-            if mapping.is_some() {
-                return Err(meta.error("duplicate SysML type mapping"));
-            }
-            let literal: syn::LitStr = meta.value()?.parse()?;
-            let symbol = literal.value();
-            if symbol.contains("r#")
-                || symbol
-                    .split("::")
-                    .any(|part| syn::parse_str::<syn::Ident>(part).is_err())
-            {
-                return Err(syn::Error::new_spanned(
-                    literal,
-                    "expected a qualified SysML type name",
-                ));
-            }
-            mapping = Some(symbol);
             Ok(())
         })?;
     }
-    Ok(mapping)
+    let (kind, reference_target) = relationship.unwrap_or(("attribute", None));
+    if mapping.is_some() && reference_target.is_some() {
+        return Err(syn::Error::new_spanned(
+            field,
+            "a reference already specifies its SysML type",
+        ));
+    }
+    let (symbol, multiplicity) = sysml_type_and_multiplicity(
+        &field.ty,
+        reference_target.as_deref().or(mapping.as_deref()),
+    )?;
+    if kind != "attribute" && symbol.starts_with("ScalarValues::") {
+        return Err(syn::Error::new_spanned(
+            field,
+            "a part must be typed by a part definition",
+        ));
+    }
+    Ok(FieldUsage {
+        kind,
+        symbol,
+        multiplicity,
+    })
 }
 
 /// Approximate a Rust field type as a SysML-v2 attribute type + multiplicity
