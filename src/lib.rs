@@ -826,7 +826,10 @@ mod tests {
         let input: DeriveInput =
             syn::parse_str("enum Why { Wanted { adult: String }, None }").unwrap();
         let error = expand_enum(&input).unwrap_err().to_string();
-        assert!(error.contains("only supports fieldless variants"), "{error}");
+        assert!(
+            error.contains("only supports fieldless variants"),
+            "{error}"
+        );
     }
 
     #[test]
