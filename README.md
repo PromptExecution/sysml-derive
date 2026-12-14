@@ -94,8 +94,10 @@ Payload-enum definitions are supported by `SysmlEnum`. Instance values of
 payload enums and custom attribute datatypes require a separate mapping.
 
 The [consent-policy example](examples/consent_policy.rs) deserializes JSON into
-Rust structs and a consent-level enum before emission. It rejects unknown fields
-and consent levels. It emits the definitions and values together in a single file.
+the `ufo_types::consent::Policy` type and validates it using the upstream
+framework before emission. Rendering-only views preserve its fields, including
+custom consent levels; publication dates are rendered as strings. It emits the
+definitions and values together in a single file.
 
 ```sh
 cargo run -p sysml-derive --example consent_policy -- --check
@@ -106,13 +108,13 @@ file differs byte for byte. Use `--write` to update the file. The same compariso
 runs with `cargo test -p sysml-derive --example consent_policy` and in GitHub
 Actions.
 
-The CI grammar gate runs the MIT-licensed
-[`sysml-v2-parser`](https://github.com/elan8/sysml-v2-parser) pinned to
-`0.54.0`. It parses the complete generated definition and policy files with the
-host Cargo toolchain. The parser checks syntax. Rust deserialization checks
-the policy shape. Semantic checks such as reference resolution and constraint
+The grammar gate uses `ufo_types::sysml::validate_sysml_v2`, backed by
+[`sysml-v2-parser`](https://github.com/elan8/sysml-v2-parser), to check
+the generated files for syntax. The pinned `ufo-types` revision supplies both
+SysML validation and the serializable consent framework. Deserialization and
+`Policy::validate` check the policy shape and framework invariants. Semantic checks such as reference resolution and constraint
 evaluation belong to a SysML model repository or validator.
 
-Run `cargo test`, `cargo clippy --all-targets -- -D warnings`, and
+Run `cargo test --workspace`, `cargo clippy --workspace --all-targets`, and
 `cargo fmt --check`. Multi-record mapping/resolution cases are committed JSON
 fixtures; integration tests compile generic derives and parse their actual text.

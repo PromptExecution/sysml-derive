@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use sysml_derive::{SysmlBlock, SysmlInstance};
+use ufo_types::sysml::validate_sysml_v2;
 
 #[derive(Deserialize, SysmlBlock, SysmlInstance)]
 struct Limits {
@@ -30,7 +31,12 @@ fn instance_values_parse_with_optional_parts_and_references() {
         &usage,
     ]
     .join("\n");
-    sysml_v2_parser::parse(&model).unwrap();
+    let validation = validate_sysml_v2(&model);
+    assert!(
+        validation.disposition.is_satisfied(),
+        "{:?}",
+        validation.disposition
+    );
 }
 
 #[test]

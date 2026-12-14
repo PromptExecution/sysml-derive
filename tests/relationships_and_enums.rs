@@ -1,4 +1,5 @@
 use sysml_derive::{SysmlBlock, SysmlEnum};
+use ufo_types::sysml::validate_sysml_v2;
 
 #[allow(dead_code)]
 #[derive(SysmlBlock)]
@@ -51,5 +52,10 @@ fn relationships_and_enums_match_golden_and_parse() {
     );
     assert_eq!(Graph::sysml_type_references(), &["Node"]);
     assert!(Graph::sysml_block_def_checked(&["Node"]).is_ok());
-    sysml_v2_parser::parse(&model).unwrap();
+    let validation = validate_sysml_v2(&model);
+    assert!(
+        validation.disposition.is_satisfied(),
+        "{:?}",
+        validation.disposition
+    );
 }

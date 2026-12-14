@@ -128,11 +128,9 @@ fn checked_variant_surfaces_missing_symbols() {
         missing.contains(&"ScalarValues::Natural"),
         "missing list: {missing:?}"
     );
-    let full = ReqOne::sysml_requirement_def_checked(&[
-        "ScalarValues::String",
-        "ScalarValues::Natural",
-    ])
-    .expect("expected Ok when all refs resolved");
+    let full =
+        ReqOne::sysml_requirement_def_checked(&["ScalarValues::String", "ScalarValues::Natural"])
+            .expect("expected Ok when all refs resolved");
     assert!(
         validate_sysml_v2(full).disposition.is_satisfied(),
         "checked variant text failed validation: {full:?}"
