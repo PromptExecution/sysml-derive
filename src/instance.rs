@@ -177,7 +177,26 @@ fn render_literal(usage: &FieldUsage, name: &str) -> TokenStream {
             }
             number.to_string()
         }},
-        _ => quote!(value.sysml_enum_value().to_owned()),
+        _ => {
+            let declared_type = usage.symbol.clone();
+            quote! {{
+                let enum_value = value.sysml_enum_value();
+                let declared = #declared_type;
+                let declared_type_name = declared.rsplit("::").next().unwrap_or(declared);
+                // The enum value is in the form "EnumName::VariantName".
+                // Extract the enum name (the part before the last ::).
+                let parts: Vec<&str> = enum_value.split("::").collect();
+                let value_type_name = if parts.len() > 1 {
+                    parts[0]
+                } else {
+                    enum_value
+                };
+                if declared_type_name != value_type_name {
+                    return Err(format!("{}: declared type {} does not match enum value type {}", #name, declared, enum_value));
+                }
+                enum_value.to_owned()
+            }}
+        }
     }
 }
 
