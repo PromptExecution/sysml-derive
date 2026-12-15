@@ -210,6 +210,7 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input.ident;
     let sysml_name = sysml_ident(name);
     let mut lines = String::new();
+    let mut references = std::collections::BTreeSet::new();
     if data
         .variants
         .iter()
@@ -232,17 +233,43 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                     .ident
                     .as_ref()
                     .map_or_else(|| format!("value_{index}"), sysml_ident);
-                lines.push_str(&field_usage(field, true)?.declaration(&field_name));
+                let usage = field_usage(field, true)?;
+                lines.push_str(&usage.declaration(&field_name));
+                references.insert(usage.symbol);
             }
             lines.push_str("}\n");
         }
     }
+    // Filter out generic type parameters (they're not concrete SysML types).
+    let generic_names: std::collections::BTreeSet<String> = input
+        .generics
+        .type_params()
+        .map(|p| p.ident.to_string())
+        .collect();
+    references.retain(|sym| !generic_names.contains(sym));
+    let references: Vec<_> = references.into_iter().collect();
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
     Ok(quote! {
         impl #impl_generics #name #type_generics #where_clause {
             /// SysML v2 definition text for this enum in Rust declaration order.
             pub const fn sysml_enum_def() -> &'static str {
                 #lines
+            }
+
+            /// Required type symbols, sorted and deduplicated. The caller resolves
+            /// these against its selected model and pinned library inventory.
+            pub const fn sysml_type_references() -> &'static [&'static str] {
+                &[#(#references),*]
+            }
+
+            /// Emit only when every required type is present in the caller's
+            /// resolved scope. Missing symbols remain explicit, never defaults.
+            pub fn sysml_enum_def_checked(
+                resolved_types: &[&str],
+            ) -> Result<&'static str, Vec<&'static str>> {
+                let missing: Vec<_> = Self::sysml_type_references().iter().copied()
+                    .filter(|reference| !resolved_types.contains(reference)).collect();
+                if missing.is_empty() { Ok(Self::sysml_enum_def()) } else { Err(missing) }
             }
         }
     })
