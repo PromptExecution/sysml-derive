@@ -834,21 +834,50 @@ fn sysml_type_and_multiplicity(ty: &Type, mapping: Option<&str>) -> syn::Result<
                 path_name.as_str(),
                 "Vec" | "std::vec::Vec" | "alloc::vec::Vec"
             );
+            let set = matches!(
+                path_name.as_str(),
+                "HashSet"
+                    | "std::collections::HashSet"
+                    | "alloc::collections::HashSet"
+                    | "BTreeSet"
+                    | "std::collections::BTreeSet"
+                    | "alloc::collections::BTreeSet"
+            );
+            let deque = matches!(
+                path_name.as_str(),
+                "VecDeque" | "std::collections::VecDeque" | "alloc::collections::VecDeque"
+            );
             let optional = matches!(
                 path_name.as_str(),
                 "Option" | "std::option::Option" | "core::option::Option"
             );
-            if vector || optional {
+            if vector || set || deque || optional {
                 if let PathArguments::AngleBracketed(args) = &segment.arguments {
                     if args.args.len() == 1 {
                         if let Some(GenericArgument::Type(inner)) = args.args.first() {
-                            let suffix = if vector { "[*]" } else { "[0..1]" };
+                            let suffix = if optional { "[0..1]" } else { "[*]" };
                             return Ok((sysml_scalar_name(inner, mapping)?, suffix.to_string()));
                         }
                     }
                 }
             }
         }
+    }
+    if let Type::Array(type_array) = ty {
+        let elem = sysml_scalar_name(&type_array.elem, mapping)?;
+        if let syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(int),
+            ..
+        }) = &type_array.len
+        {
+            if let Ok(n) = int.base10_parse::<usize>() {
+                return Ok((elem, format!("[{n}]")));
+            }
+        }
+        return Err(syn::Error::new_spanned(
+            type_array,
+            "array length must be a compile-time constant integer literal",
+        ));
     }
     Ok((sysml_scalar_name(ty, mapping)?, String::new()))
 }
