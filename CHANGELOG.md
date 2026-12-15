@@ -13,7 +13,7 @@
 - **Output change:** String and qualified standard String now reference
   `ScalarValues::String`, requiring that library symbol in the selected scope.
 - Parser tests pin canonical ufo-types commit
-  `e900190e4be8b3380c9f4a44be0c85dda4f14b47`.
+  `1a8194e2`.
 
 - `SysmlEnum` on data-carrying enums now exposes `sysml_type_references()`
   and `sysml_enum_def_checked(scope)` matching the struct API. Generic type
