@@ -201,6 +201,12 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             "SysmlEnum only supports enums",
         ));
     };
+    for attribute in input.attrs.iter().filter(|a| a.path().is_ident("sysml")) {
+        return Err(syn::Error::new_spanned(
+            attribute,
+            "SysmlEnum does not support sysml attributes; remove the attribute",
+        ));
+    }
     let name = &input.ident;
     let sysml_name = sysml_ident(name);
     let mut lines = String::new();
@@ -721,26 +727,30 @@ fn block_specialization(attrs: &[syn::Attribute]) -> syn::Result<Option<String>>
         let entries = attribute.parse_args_with(
             syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
         )?;
-        for entry in entries
-            .into_iter()
-            .filter(|entry| entry.path().is_ident("specializes"))
-        {
-            if specialization.is_none() {
-                if let syn::Meta::NameValue(entry) = &entry {
-                    if let syn::Expr::Lit(syn::ExprLit {
-                        lit: syn::Lit::Str(literal),
-                        ..
-                    }) = &entry.value
-                    {
-                        specialization = Some(qualified_symbol(literal.clone())?);
-                        continue;
+        for entry in entries.into_iter() {
+            if entry.path().is_ident("specializes") {
+                if specialization.is_none() {
+                    if let syn::Meta::NameValue(entry) = &entry {
+                        if let syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(literal),
+                            ..
+                        }) = &entry.value
+                        {
+                            specialization = Some(qualified_symbol(literal.clone())?);
+                            continue;
+                        }
                     }
                 }
+                return Err(syn::Error::new_spanned(
+                    entry,
+                    "expected one sysml(specializes = \"Package::Type\")",
+                ));
+            } else {
+                return Err(syn::Error::new_spanned(
+                    entry,
+                    "unknown sysml attribute; expected sysml(specializes = \"Package::Type\")",
+                ));
             }
-            return Err(syn::Error::new_spanned(
-                entry,
-                "expected one sysml(specializes = \"Package::Type\")",
-            ));
         }
     }
     Ok(specialization)
