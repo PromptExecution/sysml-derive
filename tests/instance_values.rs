@@ -18,6 +18,45 @@ struct Settings {
     selected_ids: Vec<String>,
 }
 
+#[allow(non_camel_case_types)]
+#[derive(SysmlBlock, SysmlInstance)]
+struct r#type {
+    r#match: String,
+}
+
+#[derive(SysmlBlock, SysmlInstance)]
+struct RawParent {
+    #[sysml(part)]
+    r#type: Vec<r#type>,
+}
+
+#[test]
+fn raw_identifiers_in_instance_values_parse() {
+    let parent = RawParent {
+        r#type: vec![r#type {
+            r#match: "value".into(),
+        }],
+    };
+    let usage = parent.sysml_instance("parent").unwrap();
+    assert!(usage.contains("part :>> 'type' [1];"));
+    assert!(
+        usage.contains("attribute :>> 'match' [1] = \"value\";"),
+        "{usage}"
+    );
+    let model = [
+        r#type::sysml_block_def(),
+        RawParent::sysml_block_def(),
+        &usage,
+    ]
+    .join("\n");
+    let validation = validate_sysml_v2(&model);
+    assert!(
+        validation.disposition.is_satisfied(),
+        "{:?}",
+        validation.disposition
+    );
+}
+
 #[test]
 fn instance_values_parse_with_optional_parts_and_references() {
     let settings: Settings =
