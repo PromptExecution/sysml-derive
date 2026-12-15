@@ -217,11 +217,9 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     } else {
         lines.push_str(&format!("abstract part def {sysml_name};\n"));
         for variant in &data.variants {
-            let part_name = format!(
-                "{}_{}",
-                name.to_string().trim_start_matches("r#"),
-                variant.ident.to_string().trim_start_matches("r#")
-            );
+            let variant_name = variant.ident.to_string();
+            let variant_name = variant_name.trim_start_matches("r#");
+            let part_name = format!("'{sysml_name}::{variant_name}'");
             lines.push_str(&format!("part def {part_name} :> {sysml_name} {{\n"));
             for (index, field) in variant.fields.iter().enumerate() {
                 let field_name = field

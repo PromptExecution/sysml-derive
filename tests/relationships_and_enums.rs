@@ -75,7 +75,7 @@ fn raw_rust_identifiers_render_as_valid_sysml() {
     assert!(model.contains("part def 'type'"));
     assert!(model.contains("attribute 'match'"));
     assert!(model.contains("enum 'type'"));
-    assert!(model.contains("part def RawPayload_type"));
+    assert!(model.contains("part def 'RawPayload::type'"));
     let result = validate_sysml_v2(&model);
     assert!(
         result.disposition.is_satisfied(),
