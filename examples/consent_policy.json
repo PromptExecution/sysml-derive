@@ -1,0 +1,21 @@
+{
+  "scope": "individual_only",
+  "id": "data-sharing",
+  "kind": "privacy",
+  "versions": [
+    {
+      "version": {"major": 1, "minor": 0, "patch": 0},
+      "reviewed": true,
+      "published": "2026-01-01",
+      "privacy_improving": false,
+      "meaning": "optional-sharing-v1",
+      "change_log": "Initial policy"
+    }
+  ],
+  "regions": [
+    {"region": "AU", "level": "guardian_required", "notice": "Ask a parent."},
+    {"region": "EU", "level": "guardian_required", "notice": null},
+    {"region": "US-CA", "level": "opt_in", "notice": "Enable \"optional\" sharing."},
+    {"region": "XX", "level": {"other": "local rule"}, "notice": null}
+  ]
+}

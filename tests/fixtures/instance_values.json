@@ -1,0 +1,9 @@
+{
+  "limits": {
+    "configured": true,
+    "threshold": -20,
+    "ratio": 0.25,
+    "labels": ["first", "second\nline"]
+  },
+  "selected_ids": ["ref'1", "ref-2"]
+}

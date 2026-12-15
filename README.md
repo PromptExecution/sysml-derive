@@ -81,6 +81,40 @@ names. Tuple fields are named `value_0`, `value_1`, and so on. Payload fields us
 the same type, multiplicity and relationship rules as block fields. Serde
 renames affect the wire format and leave the generated SysML names unchanged.
 
-Run `cargo test`, `cargo clippy --all-targets -- -D warnings`, and
+## Concrete policies
+
+Add `#[derive(SysmlBlock, SysmlInstance)]` to a named or unit struct and call
+`value.sysml_instance("name")` to emit one part usage. Its members redefine
+declared fields with concrete scalar or fieldless-enum values. Composed fields
+recursively emit their values and require `SysmlInstance` on their types.
+Collections emit an exact count and preserve the Rust iteration order in the
+text. An absent optional member has multiplicity zero. A reference ID is used
+as the SysML usage name it binds to. The caller supplies that usage in scope.
+Payload-enum definitions are supported by `SysmlEnum`. Instance values of
+payload enums and custom attribute datatypes require a separate mapping.
+
+The [consent-policy example](examples/consent_policy.rs) deserializes JSON into
+the `ufo_types::consent::Policy` type and validates it using the upstream
+framework before emission. Rendering-only views preserve its fields, including
+custom consent levels; publication dates are rendered as strings. It emits the
+definitions and values together in a single file.
+
+```sh
+cargo run -p sysml-derive --example consent_policy -- --check
+```
+
+The command regenerates the model in memory, parses it and fails if the checked-in
+file differs byte for byte. Use `--write` to update the file. The same comparison
+runs with `cargo test -p sysml-derive --example consent_policy` and in GitHub
+Actions.
+
+The grammar gate uses `ufo_types::sysml::validate_sysml_v2`, backed by
+[`sysml-v2-parser`](https://github.com/elan8/sysml-v2-parser), to check
+the generated files for syntax. The pinned `ufo-types` revision supplies both
+SysML validation and the serializable consent framework. Deserialization and
+`Policy::validate` check the policy shape and framework invariants. Semantic checks such as reference resolution and constraint
+evaluation belong to a SysML model repository or validator.
+
+Run `cargo test --workspace`, `cargo clippy --workspace --all-targets`, and
 `cargo fmt --check`. Multi-record mapping/resolution cases are committed JSON
 fixtures; integration tests compile generic derives and parse their actual text.

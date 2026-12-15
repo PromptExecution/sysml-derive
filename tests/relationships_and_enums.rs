@@ -100,10 +100,10 @@ fn relationships_and_enums_match_golden_and_parse() {
     );
     assert_eq!(Graph::sysml_type_references(), &["Node"]);
     assert!(Graph::sysml_block_def_checked(&["Node"]).is_ok());
-    let result = validate_sysml_v2(&model);
+    let validation = validate_sysml_v2(&model);
     assert!(
-        result.disposition.is_satisfied(),
+        validation.disposition.is_satisfied(),
         "{:?}",
-        result.disposition
+        validation.disposition
     );
 }

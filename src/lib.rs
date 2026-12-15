@@ -64,6 +64,18 @@ use proc_macro::TokenStream;
 use quote::quote;
 use syn::{parse_macro_input, Data, DeriveInput, Fields, GenericArgument, PathArguments, Type};
 
+mod instance;
+
+/// Emits a concrete part usage from a named or unit struct's Rust value.
+#[proc_macro_derive(SysmlInstance, attributes(sysml))]
+pub fn derive_sysml_instance(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    match instance::expand(&input) {
+        Ok(expanded) => expanded.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
 #[proc_macro_derive(SysmlBlock, attributes(sysml))]
 pub fn derive_sysml_block(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -361,16 +373,27 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let sysml_name = sysml_ident(name);
     let mut lines = String::new();
     let mut references = std::collections::BTreeSet::new();
-    if data
+    let fieldless = data
         .variants
         .iter()
-        .all(|variant| matches!(variant.fields, Fields::Unit))
-    {
+        .all(|variant| matches!(variant.fields, Fields::Unit));
+    let value_method = if fieldless {
         lines.push_str(&format!("enum def {sysml_name} {{\n"));
         for variant in &data.variants {
             lines.push_str(&format!("    enum {};\n", sysml_ident(&variant.ident)));
         }
         lines.push_str("}\n");
+        let branches = data.variants.iter().map(|variant| {
+            let variant = &variant.ident;
+            let qualified = format!("{}::{}", sysml_name, sysml_ident(variant));
+            quote!(Self::#variant => #qualified)
+        });
+        quote! {
+            /// Qualified SysML value name for this fieldless variant.
+            pub const fn sysml_enum_value(&self) -> &'static str {
+                match *self { #(#branches,)* }
+            }
+        }
     } else {
         lines.push_str(&format!("abstract part def {sysml_name};\n"));
         let enum_name = name.to_string();
@@ -391,8 +414,8 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             }
             lines.push_str("}\n");
         }
-    }
-    // Filter out generic type parameters (they're not concrete SysML types).
+        quote! {}
+    };
     let generic_names: std::collections::BTreeSet<String> = input
         .generics
         .type_params()
@@ -407,6 +430,7 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             pub const fn sysml_enum_def() -> &'static str {
                 #lines
             }
+            #value_method
 
             /// Required type symbols, sorted and deduplicated. The caller resolves
             /// these against its selected model and pinned library inventory.
@@ -423,6 +447,7 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                     .filter(|reference| !resolved_types.contains(reference)).collect();
                 if missing.is_empty() { Ok(Self::sysml_enum_def()) } else { Err(missing) }
             }
+
         }
     })
 }
