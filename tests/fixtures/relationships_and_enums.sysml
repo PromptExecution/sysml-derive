@@ -15,12 +15,12 @@ enum def Effect {
 }
 
 abstract part def Decision;
-part def Decision_Allow :> Decision {
+part def 'Decision::Allow' :> Decision {
 }
-part def Decision_Deny :> Decision {
+part def 'Decision::Deny' :> Decision {
     attribute reason : ScalarValues::String;
 }
-part def Decision_Redirect :> Decision {
+part def 'Decision::Redirect' :> Decision {
     attribute value_0 : ScalarValues::String;
     attribute value_1 : ScalarValues::Natural[0..1];
 }

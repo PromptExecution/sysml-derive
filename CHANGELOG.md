@@ -15,5 +15,12 @@
 - Parser tests pin canonical ufo-types commit
   `e900190e4be8b3380c9f4a44be0c85dda4f14b47`.
 
+- `SysmlEnum` on data-carrying enums now exposes `sysml_type_references()`
+  and `sysml_enum_def_checked(scope)` matching the struct API. Generic type
+  parameters are not reported as concrete type names.
+- Reject unknown `sysml` attributes as compile errors.
+- Enum variant part definitions use collision-proof names.
+- Emit correct multiplicities for set, deque, and array field types.
+
 The checked scope API validates exact referenced names. It does not fetch
 libraries, prove metaclass compatibility, or establish a model-server round trip.

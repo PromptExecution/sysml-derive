@@ -198,11 +198,153 @@ pub fn derive_sysml_enum(input: TokenStream) -> TokenStream {
     }
 }
 
+/// SysML v2 reserved words that must be quoted when used as identifiers.
+const SYSML_RESERVED: &[&str] = &[
+    "about",
+    "abstract",
+    "accept",
+    "action",
+    "actor",
+    "after",
+    "alias",
+    "all",
+    "allocate",
+    "allocation",
+    "analysis",
+    "and",
+    "as",
+    "assert",
+    "assign",
+    "assume",
+    "at",
+    "attribute",
+    "bind",
+    "binding",
+    "by",
+    "calc",
+    "case",
+    "comment",
+    "concern",
+    "connect",
+    "connection",
+    "constraint",
+    "crosses",
+    "decide",
+    "def",
+    "default",
+    "defined",
+    "dependency",
+    "derived",
+    "do",
+    "doc",
+    "else",
+    "end",
+    "entry",
+    "enum",
+    "event",
+    "exhibit",
+    "exit",
+    "expose",
+    "false",
+    "filter",
+    "first",
+    "flow",
+    "for",
+    "fork",
+    "frame",
+    "from",
+    "hastype",
+    "if",
+    "implies",
+    "import",
+    "in",
+    "include",
+    "individual",
+    "inout",
+    "interface",
+    "istype",
+    "item",
+    "join",
+    "language",
+    "library",
+    "locale",
+    "loop",
+    "merge",
+    "message",
+    "meta",
+    "metadata",
+    "new",
+    "nonunique",
+    "not",
+    "null",
+    "objective",
+    "occurrence",
+    "of",
+    "or",
+    "ordered",
+    "out",
+    "package",
+    "parallel",
+    "part",
+    "perform",
+    "port",
+    "private",
+    "protected",
+    "public",
+    "redefines",
+    "ref",
+    "references",
+    "render",
+    "rendering",
+    "rep",
+    "require",
+    "requirement",
+    "return",
+    "satisfy",
+    "send",
+    "snapshot",
+    "specializes",
+    "stakeholder",
+    "standard",
+    "state",
+    "subject",
+    "subsets",
+    "succession",
+    "terminate",
+    "then",
+    "timeslice",
+    "to",
+    "transition",
+    "true",
+    "until",
+    "use",
+    "variant",
+    "variation",
+    "verification",
+    "verify",
+    "via",
+    "view",
+    "viewpoint",
+    "when",
+    "while",
+    "xor",
+];
+
+fn is_sysml_reserved(name: &str) -> bool {
+    SYSML_RESERVED.contains(&name)
+}
+
 fn sysml_ident(ident: &syn::Ident) -> String {
     let name = ident.to_string();
     match name.strip_prefix("r#") {
         Some(raw) => format!("'{raw}'"),
-        None => name,
+        None => {
+            if is_sysml_reserved(&name) {
+                format!("'{name}'")
+            } else {
+                name
+            }
+        }
     }
 }
 
@@ -213,9 +355,24 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             "SysmlEnum only supports enums",
         ));
     };
+    if let Some(attribute) = input.attrs.iter().find(|a| a.path().is_ident("sysml")) {
+        return Err(syn::Error::new_spanned(
+            attribute,
+            "SysmlEnum does not support sysml attributes; remove the attribute",
+        ));
+    }
+    for variant in &data.variants {
+        if let Some(attribute) = variant.attrs.iter().find(|a| a.path().is_ident("sysml")) {
+            return Err(syn::Error::new_spanned(
+                attribute,
+                "SysmlEnum does not support sysml attributes on variants; remove the attribute",
+            ));
+        }
+    }
     let name = &input.ident;
     let sysml_name = sysml_ident(name);
     let mut lines = String::new();
+    let mut references = std::collections::BTreeSet::new();
     let fieldless = data
         .variants
         .iter()
@@ -239,24 +396,33 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         }
     } else {
         lines.push_str(&format!("abstract part def {sysml_name};\n"));
+        let enum_name = name.to_string();
+        let enum_name = enum_name.trim_start_matches("r#");
         for variant in &data.variants {
-            let part_name = format!(
-                "{}_{}",
-                name.to_string().trim_start_matches("r#"),
-                variant.ident.to_string().trim_start_matches("r#")
-            );
+            let variant_name = variant.ident.to_string();
+            let variant_name = variant_name.trim_start_matches("r#");
+            let part_name = format!("'{enum_name}::{variant_name}'");
             lines.push_str(&format!("part def {part_name} :> {sysml_name} {{\n"));
             for (index, field) in variant.fields.iter().enumerate() {
                 let field_name = field
                     .ident
                     .as_ref()
                     .map_or_else(|| format!("value_{index}"), sysml_ident);
-                lines.push_str(&field_usage(field, true)?.declaration(&field_name));
+                let usage = field_usage(field, true)?;
+                lines.push_str(&usage.declaration(&field_name));
+                references.insert(usage.symbol);
             }
             lines.push_str("}\n");
         }
         quote! {}
     };
+    let generic_names: std::collections::BTreeSet<String> = input
+        .generics
+        .type_params()
+        .map(|p| p.ident.to_string())
+        .collect();
+    references.retain(|sym| !generic_names.contains(sym));
+    let references: Vec<_> = references.into_iter().collect();
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
     Ok(quote! {
         impl #impl_generics #name #type_generics #where_clause {
@@ -265,6 +431,23 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
                 #lines
             }
             #value_method
+
+            /// Required type symbols, sorted and deduplicated. The caller resolves
+            /// these against its selected model and pinned library inventory.
+            pub const fn sysml_type_references() -> &'static [&'static str] {
+                &[#(#references),*]
+            }
+
+            /// Emit only when every required type is present in the caller's
+            /// resolved scope. Missing symbols remain explicit, never defaults.
+            pub fn sysml_enum_def_checked(
+                resolved_types: &[&str],
+            ) -> Result<&'static str, Vec<&'static str>> {
+                let missing: Vec<_> = Self::sysml_type_references().iter().copied()
+                    .filter(|reference| !resolved_types.contains(reference)).collect();
+                if missing.is_empty() { Ok(Self::sysml_enum_def()) } else { Err(missing) }
+            }
+
         }
     })
 }
@@ -748,26 +931,30 @@ fn block_specialization(attrs: &[syn::Attribute]) -> syn::Result<Option<String>>
         let entries = attribute.parse_args_with(
             syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
         )?;
-        for entry in entries
-            .into_iter()
-            .filter(|entry| entry.path().is_ident("specializes"))
-        {
-            if specialization.is_none() {
-                if let syn::Meta::NameValue(entry) = &entry {
-                    if let syn::Expr::Lit(syn::ExprLit {
-                        lit: syn::Lit::Str(literal),
-                        ..
-                    }) = &entry.value
-                    {
-                        specialization = Some(qualified_symbol(literal.clone())?);
-                        continue;
+        for entry in entries.into_iter() {
+            if entry.path().is_ident("specializes") {
+                if specialization.is_none() {
+                    if let syn::Meta::NameValue(entry) = &entry {
+                        if let syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(literal),
+                            ..
+                        }) = &entry.value
+                        {
+                            specialization = Some(qualified_symbol(literal.clone())?);
+                            continue;
+                        }
                     }
                 }
+                return Err(syn::Error::new_spanned(
+                    entry,
+                    "expected one sysml(specializes = \"Package::Type\")",
+                ));
+            } else {
+                return Err(syn::Error::new_spanned(
+                    entry,
+                    "unknown sysml attribute; expected sysml(specializes = \"Package::Type\")",
+                ));
             }
-            return Err(syn::Error::new_spanned(
-                entry,
-                "expected one sysml(specializes = \"Package::Type\")",
-            ));
         }
     }
     Ok(specialization)
@@ -859,21 +1046,50 @@ fn sysml_type_and_multiplicity(ty: &Type, mapping: Option<&str>) -> syn::Result<
                 path_name.as_str(),
                 "Vec" | "std::vec::Vec" | "alloc::vec::Vec"
             );
+            let set = matches!(
+                path_name.as_str(),
+                "HashSet"
+                    | "std::collections::HashSet"
+                    | "alloc::collections::HashSet"
+                    | "BTreeSet"
+                    | "std::collections::BTreeSet"
+                    | "alloc::collections::BTreeSet"
+            );
+            let deque = matches!(
+                path_name.as_str(),
+                "VecDeque" | "std::collections::VecDeque" | "alloc::collections::VecDeque"
+            );
             let optional = matches!(
                 path_name.as_str(),
                 "Option" | "std::option::Option" | "core::option::Option"
             );
-            if vector || optional {
+            if vector || set || deque || optional {
                 if let PathArguments::AngleBracketed(args) = &segment.arguments {
                     if args.args.len() == 1 {
                         if let Some(GenericArgument::Type(inner)) = args.args.first() {
-                            let suffix = if vector { "[*]" } else { "[0..1]" };
+                            let suffix = if optional { "[0..1]" } else { "[*]" };
                             return Ok((sysml_scalar_name(inner, mapping)?, suffix.to_string()));
                         }
                     }
                 }
             }
         }
+    }
+    if let Type::Array(type_array) = ty {
+        let elem = sysml_scalar_name(&type_array.elem, mapping)?;
+        if let syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Int(int),
+            ..
+        }) = &type_array.len
+        {
+            if let Ok(n) = int.base10_parse::<usize>() {
+                return Ok((elem, format!("[{n}]")));
+            }
+        }
+        return Err(syn::Error::new_spanned(
+            type_array,
+            "array length must be a compile-time constant integer literal",
+        ));
     }
     Ok((sysml_scalar_name(ty, mapping)?, String::new()))
 }
