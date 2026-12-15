@@ -36,6 +36,54 @@ enum Decision {
     Redirect(String, Option<u8>),
 }
 
+#[allow(dead_code, non_camel_case_types)]
+#[derive(SysmlBlock)]
+struct r#type {
+    r#match: String,
+}
+
+#[allow(dead_code, non_camel_case_types)]
+#[derive(SysmlBlock)]
+struct RawParent {
+    #[sysml(part)]
+    child: r#type,
+}
+
+#[allow(dead_code, non_camel_case_types)]
+#[derive(SysmlEnum)]
+enum RawVariants {
+    r#type,
+    r#match,
+}
+
+#[allow(dead_code, non_camel_case_types)]
+#[derive(SysmlEnum)]
+enum RawPayload {
+    r#type { r#match: String },
+    Other,
+}
+
+#[test]
+fn raw_rust_identifiers_render_as_valid_sysml() {
+    let model = [
+        r#type::sysml_block_def(),
+        RawParent::sysml_block_def(),
+        RawVariants::sysml_enum_def(),
+        RawPayload::sysml_enum_def(),
+    ]
+    .join("\n");
+    assert!(model.contains("part def 'type'"));
+    assert!(model.contains("attribute 'match'"));
+    assert!(model.contains("enum 'type'"));
+    assert!(model.contains("part def RawPayload_type"));
+    let result = validate_sysml_v2(&model);
+    assert!(
+        result.disposition.is_satisfied(),
+        "{:?}",
+        result.disposition
+    );
+}
+
 #[test]
 fn relationships_and_enums_match_golden_and_parse() {
     let model = [
