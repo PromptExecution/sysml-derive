@@ -171,11 +171,45 @@ fn render_literal(usage: &FieldUsage, name: &str) -> TokenStream {
         "ScalarValues::Natural" => numeric_literal(name, quote!(u128)),
         "ScalarValues::Rational" => quote! {{
             let text = value.to_string();
-            let number = text.parse::<f64>().map_err(|error| format!("{}: {}", #name, error))?;
-            if !number.is_finite() {
+            // Validate that the text is a finite decimal number without using f64
+            // (which would lose precision). Check for NaN/inf/empty/letters.
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
                 return Err(format!("{}: expected a finite real value", #name));
             }
-            number.to_string()
+            let mut chars = trimmed.chars();
+            // Optional sign
+            let first = match chars.next() {
+                Some('+' | '-') => chars.next(),
+                Some(c) => Some(c),
+                None => None,
+            };
+            // Must start with a digit or a dot followed by a digit
+            let mut has_digit = false;
+            let mut has_dot = false;
+            let mut valid = match first {
+                Some('0'..='9') => { has_digit = true; true }
+                Some('.') => { has_dot = true; true }
+                _ => false,
+            };
+            for ch in chars {
+                if ch >= '0' && ch <= '9' {
+                    has_digit = true;
+                } else if ch == '.' {
+                    if has_dot {
+                        valid = false;
+                        break;
+                    }
+                    has_dot = true;
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            if !valid || !has_digit {
+                return Err(format!("{}: expected a finite real value", #name));
+            }
+            text
         }},
         _ => {
             let declared_type = usage.symbol.clone();
