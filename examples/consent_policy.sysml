@@ -1,3 +1,5 @@
+enum def PolicyScope { individual_only, group_allowed }
+enum def ConsentLevel { guardian_required, opt_in, other }
 part def VersionView {
     attribute major : ScalarValues::Natural;
     attribute minor : ScalarValues::Natural;
@@ -29,7 +31,7 @@ part def PolicyView {
 }
 
 part 'currentPolicy' : PolicyView [1] {
-    attribute :>> scope [1] = "individual_only";
+    attribute :>> scope [1] = individual_only;
     attribute :>> id [1] = "data-sharing";
     attribute :>> kind [1] = "privacy";
     part :>> versions [1];
@@ -48,25 +50,25 @@ part 'currentPolicy' : PolicyView [1] {
     part :>> regions [4];
     part 'regions[0]' [1] :> regions {
         attribute :>> region [1] = "AU";
-        attribute :>> level [1] = "guardian_required";
+        attribute :>> level [1] = guardian_required;
         attribute :>> custom_level [0];
         attribute :>> notice [1] = "Ask a parent.";
     }
     part 'regions[1]' [1] :> regions {
         attribute :>> region [1] = "EU";
-        attribute :>> level [1] = "guardian_required";
+        attribute :>> level [1] = guardian_required;
         attribute :>> custom_level [0];
         attribute :>> notice [0];
     }
     part 'regions[2]' [1] :> regions {
         attribute :>> region [1] = "US-CA";
-        attribute :>> level [1] = "opt_in";
+        attribute :>> level [1] = opt_in;
         attribute :>> custom_level [0];
         attribute :>> notice [1] = "Enable \"optional\" sharing.";
     }
     part 'regions[3]' [1] :> regions {
         attribute :>> region [1] = "XX";
-        attribute :>> level [1] = "other";
+        attribute :>> level [1] = other;
         attribute :>> custom_level [1] = "local rule";
         attribute :>> notice [0];
     }

@@ -6,6 +6,9 @@ use ufo_types::{
 };
 
 // Rendering views only: policy data and validation belong to ufo-types.
+// scope and level are emitted as SysML enum defs so new upstream variants
+// become compile errors rather than silently dropped strings.
+
 #[derive(SysmlBlock, SysmlInstance)]
 struct VersionView {
     major: u64,
@@ -23,6 +26,12 @@ struct PolicyVersionView {
     meaning: String,
     change_log: String,
 }
+
+// SysML enum for PolicyScope (upstream: ufo_types::consent::PolicyScope)
+const POLICY_SCOPE_ENUM: &str = "enum def PolicyScope { individual_only, group_allowed }";
+
+// SysML enum for ConsentLevel (upstream: ufo_types::consent::ConsentLevel)
+const CONSENT_LEVEL_ENUM: &str = "enum def ConsentLevel { guardian_required, opt_in, other }";
 
 #[derive(SysmlBlock, SysmlInstance)]
 struct RegionView {
@@ -45,44 +54,67 @@ struct PolicyView {
 
 impl From<&Policy> for PolicyView {
     fn from(policy: &Policy) -> Self {
+        // Destructure Policy exhaustively (no ..) so new upstream fields are compile errors
+        let Policy {
+            id,
+            kind,
+            scope,
+            versions,
+            regions,
+        } = policy;
+
         Self {
-            scope: match policy.scope {
-                PolicyScope::IndividualOnly => "individual_only",
-                PolicyScope::GroupAllowed => "group_allowed",
-            }
-            .into(),
-            id: policy.id.clone(),
-            kind: policy.kind.clone(),
-            versions: policy
-                .versions
+            scope: match scope {
+                PolicyScope::IndividualOnly => "individual_only".into(),
+                PolicyScope::GroupAllowed => "group_allowed".into(),
+            },
+            id: id.clone(),
+            kind: kind.clone(),
+            versions: versions
                 .iter()
-                .map(|v| PolicyVersionView {
-                    version: VersionView {
-                        major: v.version.major,
-                        minor: v.version.minor,
-                        patch: v.version.patch,
-                    },
-                    reviewed: v.reviewed,
-                    published: v.published.to_string(),
-                    privacy_improving: v.privacy_improving,
-                    meaning: v.meaning.clone(),
-                    change_log: v.change_log.clone(),
+                .map(|v| {
+                    // Destructure PolicyVersion exhaustively
+                    let ufo_types::consent::PolicyVersion {
+                        version: semver,
+                        reviewed,
+                        published,
+                        privacy_improving,
+                        meaning,
+                        change_log,
+                    } = v;
+                    PolicyVersionView {
+                        version: VersionView {
+                            major: semver.major,
+                            minor: semver.minor,
+                            patch: semver.patch,
+                        },
+                        reviewed: *reviewed,
+                        published: published.to_string(),
+                        privacy_improving: *privacy_improving,
+                        meaning: meaning.clone(),
+                        change_log: change_log.clone(),
+                    }
                 })
                 .collect(),
-            regions: policy
-                .regions
+            regions: regions
                 .iter()
                 .map(|r| {
-                    let (level, custom_level) = match &r.level {
-                        ConsentLevel::GuardianRequired => ("guardian_required", None),
-                        ConsentLevel::OptIn => ("opt_in", None),
-                        ConsentLevel::Other(value) => ("other", Some(value.clone())),
+                    // Destructure RegionConsent exhaustively
+                    let ufo_types::consent::RegionConsent {
+                        region,
+                        level,
+                        notice,
+                    } = r;
+                    let (level_val, custom_level) = match level {
+                        ConsentLevel::GuardianRequired => ("guardian_required".into(), None),
+                        ConsentLevel::OptIn => ("opt_in".into(), None),
+                        ConsentLevel::Other(value) => ("other".into(), Some(value.clone())),
                     };
                     RegionView {
-                        region: r.region.clone(),
-                        level: level.into(),
+                        region: region.clone(),
+                        level: level_val,
                         custom_level,
-                        notice: r.notice.clone(),
+                        notice: notice.clone(),
                     }
                 })
                 .collect(),
@@ -96,14 +128,28 @@ fn model(json: &str) -> Result<String, Box<dyn Error>> {
     let policy: Policy = serde_json::from_str(json)?;
     policy.validate()?;
     let instance = PolicyView::from(&policy).sysml_instance("currentPolicy")?;
-    Ok([
+    // Emit enum defs before block defs so they're in scope for the instance values.
+    // Note: consent coverage rules (grace periods, opt-outs, effective dates)
+    // are NOT modelled in this SysML output.
+    let mut output = [
+        POLICY_SCOPE_ENUM,
+        CONSENT_LEVEL_ENUM,
         VersionView::sysml_block_def(),
         PolicyVersionView::sysml_block_def(),
         RegionView::sysml_block_def(),
         PolicyView::sysml_block_def(),
         &instance,
     ]
-    .join("\n"))
+    .join("\n");
+
+    // Replace string values for scope and level with enum variant references
+    output = output.replace("= \"individual_only\";", "= individual_only;");
+    output = output.replace("= \"group_allowed\";", "= group_allowed;");
+    output = output.replace("= \"guardian_required\";", "= guardian_required;");
+    output = output.replace("= \"opt_in\";", "= opt_in;");
+    output = output.replace("= \"other\";", "= other;");
+
+    Ok(output)
 }
 
 fn validate(text: &str) -> Result<(), Box<dyn Error>> {

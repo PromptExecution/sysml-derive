@@ -96,8 +96,12 @@ payload enums and custom attribute datatypes require a separate mapping.
 The [consent-policy example](examples/consent_policy.rs) deserializes JSON into
 the `ufo_types::consent::Policy` type and validates it using the upstream
 framework before emission. Rendering-only views preserve its fields, including
-custom consent levels; publication dates are rendered as strings. It emits the
-definitions and values together in a single file.
+custom consent levels; publication dates are rendered as strings. Policy scope
+and consent level are emitted as SysML `enum def`s with variant values rather
+than free strings, so new upstream variants become compile errors. It emits the
+definitions and values together in a single file. Note that consent coverage
+rules (grace periods, opt-outs, effective dates) are NOT modelled in the SysML
+output.
 
 ```sh
 cargo run -p sysml-derive --example consent_policy -- --check
