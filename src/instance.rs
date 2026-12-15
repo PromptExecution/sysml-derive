@@ -1,4 +1,4 @@
-use crate::{field_usage, FieldUsage};
+use crate::{field_usage, sysml_ident, FieldUsage};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Fields};
@@ -26,7 +26,7 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
         }
     };
 
-    let symbol = name.to_string();
+    let symbol = sysml_ident(name);
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
     let body = if members.is_empty() {
         quote!(let _ = (output, depth);)
@@ -64,7 +64,9 @@ pub(super) fn expand(input: &DeriveInput) -> syn::Result<TokenStream> {
 
 fn render_field(field: &syn::Field) -> syn::Result<TokenStream> {
     let ident = field.ident.as_ref().expect("named fields have identifiers");
-    let name = ident.to_string();
+    let name = sysml_ident(ident);
+    let raw_name = ident.to_string();
+    let item_name = raw_name.strip_prefix("r#").unwrap_or(&raw_name);
     let usage = field_usage(field, true)?;
     let kind = usage.kind;
     let absent = quote! {
@@ -77,7 +79,7 @@ fn render_field(field: &syn::Field) -> syn::Result<TokenStream> {
             writeln!(output, "{}part :>> {} [{}];", indent, #name, self.#ident.len())
                 .expect("writing to a String is infallible");
             for (index, value) in self.#ident.iter().enumerate() {
-                writeln!(output, "{}part '{}[{}]' [1] :> {} {{", indent, #name, index, #name)
+                writeln!(output, "{}part '{}[{}]' [1] :> {} {{", indent, #item_name, index, #name)
                     .expect("writing to a String is infallible");
                 value.__sysml_write_members(output, depth + 1)?;
                 writeln!(output, "{}}}", indent).expect("writing to a String is infallible");

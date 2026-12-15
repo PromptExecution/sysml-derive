@@ -198,6 +198,14 @@ pub fn derive_sysml_enum(input: TokenStream) -> TokenStream {
     }
 }
 
+fn sysml_ident(ident: &syn::Ident) -> String {
+    let name = ident.to_string();
+    match name.strip_prefix("r#") {
+        Some(raw) => format!("'{raw}'"),
+        None => name,
+    }
+}
+
 fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let Data::Enum(data) = &input.data else {
         return Err(syn::Error::new_spanned(
@@ -206,20 +214,21 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         ));
     };
     let name = &input.ident;
+    let sysml_name = sysml_ident(name);
     let mut lines = String::new();
     let fieldless = data
         .variants
         .iter()
         .all(|variant| matches!(variant.fields, Fields::Unit));
     let value_method = if fieldless {
-        lines.push_str(&format!("enum def {name} {{\n"));
+        lines.push_str(&format!("enum def {sysml_name} {{\n"));
         for variant in &data.variants {
-            lines.push_str(&format!("    enum {};\n", variant.ident));
+            lines.push_str(&format!("    enum {};\n", sysml_ident(&variant.ident)));
         }
         lines.push_str("}\n");
         let branches = data.variants.iter().map(|variant| {
             let variant = &variant.ident;
-            let qualified = format!("{name}::{variant}");
+            let qualified = format!("{}::{}", sysml_name, sysml_ident(variant));
             quote!(Self::#variant => #qualified)
         });
         quote! {
@@ -229,14 +238,19 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             }
         }
     } else {
-        lines.push_str(&format!("abstract part def {name};\n"));
+        lines.push_str(&format!("abstract part def {sysml_name};\n"));
         for variant in &data.variants {
-            lines.push_str(&format!("part def {name}_{} :> {name} {{\n", variant.ident));
+            let part_name = format!(
+                "{}_{}",
+                name.to_string().trim_start_matches("r#"),
+                variant.ident.to_string().trim_start_matches("r#")
+            );
+            lines.push_str(&format!("part def {part_name} :> {sysml_name} {{\n"));
             for (index, field) in variant.fields.iter().enumerate() {
                 let field_name = field
                     .ident
                     .as_ref()
-                    .map_or_else(|| format!("value_{index}"), |ident| ident.to_string());
+                    .map_or_else(|| format!("value_{index}"), sysml_ident);
                 lines.push_str(&field_usage(field, true)?.declaration(&field_name));
             }
             lines.push_str("}\n");
@@ -257,6 +271,7 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
 
 fn expand_block(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input.ident;
+    let sysml_name = sysml_ident(name);
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
 
     let named_fields: Vec<&syn::Field> = match &input.data {
@@ -284,14 +299,14 @@ fn expand_block(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     references.extend(specialization.iter().cloned());
     for field in named_fields {
         // Safe: Fields::Named guarantees every field has an ident.
-        let field_name = field.ident.as_ref().unwrap().to_string();
+        let field_name = sysml_ident(field.ident.as_ref().unwrap());
         let usage = field_usage(field, true)?;
         field_lines.push_str(&usage.declaration(&field_name));
         references.insert(usage.symbol);
     }
 
     let specialization = specialization.map_or_else(String::new, |base| format!(" :> {base}"));
-    let block_def = format!("part def {name}{specialization} {{\n{field_lines}}}\n");
+    let block_def = format!("part def {sysml_name}{specialization} {{\n{field_lines}}}\n");
     let references: Vec<_> = references.into_iter().collect();
 
     let expanded = quote! {
@@ -918,6 +933,20 @@ fn sysml_scalar_name(ty: &Type, mapping: Option<&str>) -> syn::Result<String> {
         "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => "ScalarValues::Natural".to_string(),
         "i8" | "i16" | "i32" | "i64" | "i128" | "isize" => "ScalarValues::Integer".to_string(),
         "f32" | "f64" => "ScalarValues::Rational".to_string(),
+        _ if raw.contains("r#") => {
+            let segments = path
+                .path
+                .segments
+                .iter()
+                .map(|segment| sysml_ident(&segment.ident))
+                .collect::<Vec<_>>()
+                .join("::");
+            if path.path.leading_colon.is_some() {
+                format!("::{segments}")
+            } else {
+                segments
+            }
+        }
         _ => raw,
     })
 }
