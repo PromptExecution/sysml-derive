@@ -1,0 +1,5 @@
+error: SysmlEnum does not support sysml attributes on variants; remove the attribute
+ --> $DIR/enum_variant_attr_fieldless.rs:5:5
+  |
+5 |     #[sysml(specialises = "Typo")]
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

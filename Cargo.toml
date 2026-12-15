@@ -21,3 +21,4 @@ proc-macro2 = "1"
 # proc-macro itself.
 ufo-types = { git = "https://github.com/PromptExecution/ufo-types.git", rev = "e900190e4be8b3380c9f4a44be0c85dda4f14b47", features = ["sysml"] }
 serde_json = "1"
+trybuild = "1"

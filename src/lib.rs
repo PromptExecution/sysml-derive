@@ -201,11 +201,19 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             "SysmlEnum only supports enums",
         ));
     };
-    for attribute in input.attrs.iter().filter(|a| a.path().is_ident("sysml")) {
+    if let Some(attribute) = input.attrs.iter().find(|a| a.path().is_ident("sysml")) {
         return Err(syn::Error::new_spanned(
             attribute,
             "SysmlEnum does not support sysml attributes; remove the attribute",
         ));
+    }
+    for variant in &data.variants {
+        if let Some(attribute) = variant.attrs.iter().find(|a| a.path().is_ident("sysml")) {
+            return Err(syn::Error::new_spanned(
+                attribute,
+                "SysmlEnum does not support sysml attributes on variants; remove the attribute",
+            ));
+        }
     }
     let name = &input.ident;
     let sysml_name = sysml_ident(name);
