@@ -30,6 +30,13 @@ enum A {
     B_C { y: u32 },
 }
 
+#[allow(dead_code, non_camel_case_types)]
+#[derive(SysmlEnum)]
+enum r#part {
+    r#def { v: u32 },
+    B,
+}
+
 #[test]
 fn variant_names_do_not_collide_with_struct_names() {
     let enum_def = Decision::sysml_enum_def();
@@ -64,6 +71,23 @@ fn variant_names_do_not_collide_with_each_other() {
         "variant names collided: both produced A_B_C"
     );
     let model = [enum_ab, enum_a].join("\n");
+    let result = validate_sysml_v2(&model);
+    assert!(
+        result.disposition.is_satisfied(),
+        "{:?}",
+        result.disposition
+    );
+}
+
+#[test]
+fn raw_ident_enum_variant_part_name_is_quoted_once() {
+    let enum_def = r#part::sysml_enum_def();
+    assert!(
+        enum_def.contains("part def 'part::def' :> 'part'"),
+        "variant part name should be quoted once: {}",
+        enum_def
+    );
+    let model = format!("package P {{\n{enum_def}\n}}");
     let result = validate_sysml_v2(&model);
     assert!(
         result.disposition.is_satisfied(),
