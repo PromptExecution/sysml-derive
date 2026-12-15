@@ -38,6 +38,49 @@ automatically inferred lossless conversion. Without a mapping, unsupported
 generics, nested collections, associated types and references fail at compile time.
 The original Rust source remains the evidence for those shapes.
 
+## Part relationships
+
+```rust
+use sysml_derive::SysmlBlock;
+
+#[derive(SysmlBlock)]
+struct Skill;
+
+#[derive(SysmlBlock)]
+#[sysml(specializes = "Skill")]
+struct SkillGroup {
+    #[sysml(part)]
+    primary: Skill,
+    #[sysml(part)]
+    extra: Vec<Skill>,
+    #[sysml(part)]
+    fallback: Option<Skill>,
+    #[sysml(reference = "Skill")]
+    prerequisite_id: Option<String>,
+}
+```
+
+`part` declares composition with one, zero or more, or zero or one values.
+`reference` declares a non-composite `ref part` and takes the target model
+symbol. The Rust field stores an ID and determines the multiplicity. The
+definition contains no ID binding. `specializes` declares the superclass and
+also adds it to the checked emitter's required symbols.
+
+The derive sees the fields' Rust syntax, so mark composition explicitly.
+Unannotated fields keep their existing attribute behavior. Use `type` with
+`part` when a Rust path or alias differs from the SysML type name.
+
+## Enums
+
+`#[derive(SysmlEnum)]` generates the constant `sysml_enum_def()` method. A
+fieldless enum becomes an `enum def`, with members in Rust declaration order.
+An enum with payloads becomes an abstract `part def` and a specialization
+named `Enum_Variant` for each variant, including unit variants. This preserves
+the distinct types and fields of each alternative. Named fields use their Rust
+names. Tuple fields are named `value_0`, `value_1`, and so on. Payload fields use
+the same type, multiplicity and relationship rules as block fields. Serde
+renames affect the wire format and leave the generated SysML names unchanged.
+
 Run `cargo test`, `cargo clippy --all-targets -- -D warnings`, and
 `cargo fmt --check`. Multi-record mapping/resolution cases are committed JSON
 fixtures; integration tests compile generic derives and parse their actual text.
