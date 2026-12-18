@@ -24,23 +24,6 @@ struct CorrectPolicy {
     decision: Effect,
 }
 
-impl Effect {
-    fn sysml_enum_value(&self) -> &str {
-        match self {
-            Effect::Allow => "Effect::Allow",
-            Effect::Deny => "Effect::Deny",
-        }
-    }
-}
-
-impl Outcome {
-    fn sysml_enum_value(&self) -> &str {
-        match self {
-            Outcome::Success => "Outcome::Success",
-            Outcome::Failure => "Outcome::Failure",
-        }
-    }
-}
 
 #[test]
 fn enum_value_mismatch_is_detected() {
